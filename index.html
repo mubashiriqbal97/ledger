@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Pocket Ledger – expense chatbot</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#0f6b6b">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Ledger">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="icon" href="icon-192.png">
+<style>
+:root{--bg:#eaf0f2;--panel:#fff;--ink:#14262e;--mute:#5d7078;--line:#d3dde1;--teal:#0f6b6b;--onteal:#fff;--bot:#fff;--me:#0f6b6b;--warn:#b4730f;--bad:#b3402f;--bar:#0f6b6b;--track:#e3eaed;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0e1a1f;--panel:#16262d;--ink:#e6eff2;--mute:#8fa6af;--line:#26393f;--teal:#5fc4bd;--onteal:#08201f;--bot:#16262d;--me:#1f6f6a;--warn:#e0a94a;--bad:#ef7d69;--bar:#5fc4bd;--track:#22353c}}
+:root[data-theme="dark"]{--bg:#0e1a1f;--panel:#16262d;--ink:#e6eff2;--mute:#8fa6af;--line:#26393f;--teal:#5fc4bd;--onteal:#08201f;--bot:#16262d;--me:#1f6f6a;--warn:#e0a94a;--bad:#ef7d69;--bar:#5fc4bd;--track:#22353c}
+html{height:100%;scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
+.app{display:flex;flex-direction:column;height:100%;max-width:640px;margin:0 auto}
+header{padding:14px 16px 10px;border-bottom:1px solid var(--line);background:var(--panel)}
+h1{margin:0;font-size:20px;font-weight:700}
+header p{margin:2px 0 0;color:var(--mute);font-size:13px}
+#log{flex:1;overflow-y:auto;padding:14px 12px;display:flex;flex-direction:column;gap:10px}
+.m{max-width:88%;padding:10px 13px;border-radius:14px;overflow-wrap:anywhere}
+.bot{background:var(--bot);border:1px solid var(--line);align-self:flex-start;border-bottom-left-radius:4px}
+.me{background:var(--me);color:#fff;align-self:flex-end;border-bottom-right-radius:4px}
+.m b{font-weight:600}
+.big{font-size:28px;font-weight:700;margin:2px 0}
+.mute{color:var(--mute);font-size:13px}
+.row{display:flex;justify-content:space-between;gap:8px;font-size:14px;margin-top:8px}
+.track{height:8px;background:var(--track);border-radius:4px;overflow:hidden;margin-top:3px}
+.fill{height:100%;background:var(--bar)}
+.fill.w{background:var(--warn)}.fill.x{background:var(--bad)}
+.warn{color:var(--warn);font-weight:600}.bad{color:var(--bad);font-weight:600}
+svg{width:100%;height:auto;display:block;margin-top:10px}
+svg rect{fill:var(--bar)}
+.chips{display:flex;gap:6px;padding:8px 12px 0;overflow-x:auto;background:var(--bg)}
+.chips button{flex:none;border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:999px;padding:6px 12px;font:inherit;font-size:14px;cursor:pointer}
+form{display:flex;gap:8px;padding:10px 12px 12px;background:var(--bg)}
+input{flex:1;min-width:0;font:inherit;font-size:16px;padding:11px 14px;border-radius:12px;border:1px solid var(--line);background:var(--panel);color:var(--ink)}
+.send{border:0;border-radius:12px;background:var(--teal);color:var(--onteal);font:inherit;font-weight:600;padding:0 18px;cursor:pointer}
+button:focus-visible,input:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
+</style>
+</head>
+<body>
+<div class="app">
+<header><h1>Pocket Ledger</h1><p>Type an expense. Ask for your monthly report.</p></header>
+<div id="log" aria-live="polite"></div>
+<div class="chips" id="chips"></div>
+<form id="f"><input id="t" autocomplete="off" placeholder="lunch 500" aria-label="Message"><button class="send" type="submit">Send</button></form>
+</div>
+<script>
+(function(){
+var CATS={Food:"lunch dinner breakfast coffee grocery groceries restaurant snack pizza food meal tea cafe",
+Transport:"uber taxi bus train fuel gas petrol metro parking flight transport",
+Housing:"rent mortgage electricity electric water internet utility utilities bill housing",
+Shopping:"clothes shoes amazon shop shopping gift",
+Health:"doctor pharmacy medicine gym dentist health",
+Fun:"movie game netflix spotify bar concert fun",
+Other:"other"};
+var KEY="pocket-ledger-v1",MEM=null;
+function load(){try{var r=localStorage.getItem(KEY);if(r)return JSON.parse(r)}catch(e){}return MEM||{tx:[],budgets:{},cur:"Rs ",seen:""}}
+var S=load();
+function save(){MEM=S;try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}}
+var MN=["january","february","march","april","may","june","july","august","september","october","november","december"];
+var log=document.getElementById("log");
+function esc(s){return String(s).replace(/[&<>"]/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]})}
+function pad(n){return n<10?"0"+n:""+n}
+function ds(d){return d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate())}
+function ym(d){return d.getFullYear()+"-"+pad(d.getMonth()+1)}
+function money(n){return S.cur+n.toLocaleString(undefined,{minimumFractionDigits:0,maximumFractionDigits:2})}
+function say(html,me){var d=document.createElement("div");d.className="m "+(me?"me":"bot");d.innerHTML=html;log.appendChild(d);log.scrollTop=log.scrollHeight}
+function catOf(w){var k=Object.keys(CATS);for(var i=0;i<k.length;i++){if(k[i].toLowerCase()===w)return k[i];if((" "+CATS[k[i]]+" ").indexOf(" "+w+" ")>-1)return k[i]}return null}
+function monthTx(m){return S.tx.filter(function(t){return t.date.indexOf(m)===0})}
+function sum(a){return a.reduce(function(s,t){return s+t.amt},0)}
+function byCat(a){var o={};a.forEach(function(t){o[t.cat]=(o[t.cat]||0)+t.amt});return o}
+function prevYm(m){var p=m.split("-"),d=new Date(+p[0],+p[1]-2,1);return ym(d)}
+function label(m){var p=m.split("-");return MN[+p[1]-1].replace(/^./,function(c){return c.toUpperCase()})+" "+p[0]}
+function bar(v,max){var p=max>0?Math.min(100,v/max*100):0,c=max>0&&v>max?"x":(p>=80?"w":"");return'<div class="track"><div class="fill '+c+'" style="width:'+p+'%"></div></div>'}
+
+function report(m){
+var tx=monthTx(m);
+if(!tx.length)return"No expenses recorded for <b>"+label(m)+"</b> yet. Try typing “lunch 500”.";
+var tot=sum(tx),pt=sum(monthTx(prevYm(m))),bc=byCat(tx),cats=Object.keys(bc).sort(function(a,b){return bc[b]-bc[a]});
+var h='<b>'+label(m)+' report</b><div class="big">'+money(tot)+'</div>';
+if(pt>0){var ch=(tot-pt)/pt*100;h+='<div class="mute">'+(ch>=0?"Up ":"Down ")+Math.abs(ch).toFixed(0)+'% vs '+label(prevYm(m))+' ('+money(pt)+')</div>'}
+var p=m.split("-"),dim=new Date(+p[0],+p[1],0).getDate(),days=[],i;
+for(i=0;i<dim;i++)days.push(0);
+tx.forEach(function(t){days[+t.date.slice(8)-1]+=t.amt});
+var mx=Math.max.apply(null,days),w=300/dim,svg='<svg viewBox="0 0 300 54" role="img" aria-label="Spending per day">';
+days.forEach(function(v,i){var hh=mx?v/mx*48:0;svg+='<rect x="'+(i*w+.5).toFixed(1)+'" y="'+(52-hh).toFixed(1)+'" width="'+(w-1).toFixed(1)+'" height="'+Math.max(hh,v?1.5:0).toFixed(1)+'" rx="1"/>'});
+h+=svg+'</svg><div class="mute">Spending per day</div>';
+cats.forEach(function(c){var b=S.budgets[c];
+h+='<div class="row"><span>'+c+'</span><span>'+money(bc[c])+(b?' / '+money(b):' · '+(bc[c]/tot*100).toFixed(0)+'%')+'</span></div>'+bar(b?bc[c]:bc[c],b||tot)});
+var al=[];
+Object.keys(S.budgets).forEach(function(c){var s=c==="Total"?tot:(bc[c]||0),b=S.budgets[c];
+if(s>b)al.push('<span class="bad">'+c+' is over budget by '+money(s-b)+'.</span>');else if(s>=b*.8)al.push('<span class="warn">'+c+' has used '+(s/b*100).toFixed(0)+'% of its budget.</span>')});
+if(al.length)h+='<div style="margin-top:10px">'+al.join("<br>")+'</div>';
+h+='<div class="mute" style="margin-top:8px">'+tx.length+' expenses · top category: '+cats[0]+'</div>';
+return h}
+
+function budgets(){var k=Object.keys(S.budgets);if(!k.length)return"No budgets yet. Set one with “budget food 20000” or “budget total 80000”.";
+var m=ym(new Date()),tx=monthTx(m),bc=byCat(tx),h="<b>Budgets for "+label(m)+"</b>";
+k.forEach(function(c){var s=c==="Total"?sum(tx):(bc[c]||0);h+='<div class="row"><span>'+c+'</span><span>'+money(s)+' / '+money(S.budgets[c])+'</span></div>'+bar(s,S.budgets[c])});return h}
+
+function parseMonth(t){var d=new Date(),i;
+if(/last month|previous/.test(t))return ym(new Date(d.getFullYear(),d.getMonth()-1,1));
+var iso=t.match(/(\d{4})-(\d{2})/);if(iso)return iso[1]+"-"+iso[2];
+for(i=0;i<12;i++)if(t.indexOf(MN[i])>-1||t.indexOf(MN[i].slice(0,3))>-1){var y=d.getFullYear();if(i>d.getMonth())y--;return y+"-"+pad(i+1)}
+return ym(d)}
+
+var HELP="<b>What I understand</b><br>• <b>lunch 500</b> – logs an expense; I guess the category<br>• <b>uber 800 transport yesterday</b> – set category and date (today, yesterday, 3 days ago, 2026-11-28)<br>• <b>report</b>, <b>report last month</b>, <b>report october</b><br>• <b>budget food 20000</b> or <b>budget total 80000</b>, then <b>budgets</b><br>• <b>list</b> – recent expenses · <b>undo</b> – remove the last one<br>• <b>currency Rs</b> – change the symbol<br>• <b>clear all data</b> – start over<br><span class='mute'>Your data stays on this device.</span>";
+
+function handle(raw){
+var t=raw.trim().toLowerCase(),m;if(!t)return;
+if(/^(help|\?|hi|hello)$/.test(t))return say(HELP);
+if(/^report|^summary|^monthly/.test(t))return say(report(parseMonth(t)));
+if(t==="budgets")return say(budgets());
+if((m=t.match(/^budget\s+([a-z]+)\s+(\d+(?:[.,]\d+)?)$/))){var c=m[1]==="total"?"Total":catOf(m[1]);
+if(!c)return say("I don’t know the category “"+esc(m[1])+"”. Use one of: "+Object.keys(CATS).join(", ")+", or total.");
+S.budgets[c]=parseFloat(m[2].replace(",","."));save();return say("Budget set: <b>"+c+"</b> "+money(S.budgets[c])+" per month.")}
+if((m=t.match(/^currency\s+(\S{1,4})$/))){S.cur=/[a-z]$/i.test(m[1])?m[1]+" ":m[1];save();return say("Currency symbol is now <b>"+esc(m[1])+"</b>.")}
+if(t==="undo"){var l=S.tx.pop();save();return say(l?"Removed <b>"+esc(l.desc)+"</b> ("+money(l.amt)+").":"Nothing to undo.")}
+if(t==="clear all data"){S={tx:[],budgets:{},cur:S.cur,seen:""};save();return say("All data cleared.")}
+if(t==="list"){var r=S.tx.slice(-10).reverse();if(!r.length)return say("No expenses yet.");
+return say("<b>Last "+r.length+" expenses</b>"+r.map(function(x){return'<div class="row"><span>'+x.date.slice(5)+" · "+esc(x.desc)+' <span class="mute">'+x.cat+'</span></span><span>'+money(x.amt)+'</span></div>'}).join(""))}
+// expense
+var am=t.match(/(\d+(?:[.,]\d{1,2})?)(?![\d-])/);
+if(!am||/^\d{4}-/.test(t))return say("I couldn’t find an amount. Try “lunch 500”, or type <b>help</b>.");
+var amt=parseFloat(am[1].replace(",",".")),d=new Date(),rest=t.replace(am[0],"");
+var iso=rest.match(/\d{4}-\d{2}-\d{2}/),ago=rest.match(/(\d+)\s*days?\s*ago/);
+if(iso){d=new Date(iso[0]+"T12:00:00");rest=rest.replace(iso[0],"")}
+else if(ago){d.setDate(d.getDate()-ago[1]);rest=rest.replace(ago[0],"")}
+else if(/yesterday/.test(rest)){d.setDate(d.getDate()-1);rest=rest.replace("yesterday","")}
+rest=rest.replace(/\btoday\b|[$€£]|\brs\.?\b|\bpkr\b/g,"").trim();
+var words=rest.split(/\s+/).filter(Boolean),cat=null;
+words.forEach(function(w){if(!cat){var c=catOf(w.replace(/s$/,""))||catOf(w);if(c)cat=c}});
+var desc=words.filter(function(w){return["on","for","at","spent","paid","a","the"].indexOf(w)<0}).join(" ")||"expense";
+cat=cat||"Other";
+if(isNaN(d.getTime()))return say("I couldn’t read that date. Use YYYY-MM-DD.");
+S.tx.push({id:Date.now(),amt:amt,cat:cat,desc:desc,date:ds(d)});save();
+var out="Logged <b>"+money(amt)+"</b> · "+esc(desc)+" · <b>"+cat+"</b> · "+ds(d);
+var mm=ds(d).slice(0,7),tx=monthTx(mm),cs=byCat(tx)[cat],b=S.budgets[cat],tb=S.budgets.Total;
+if(b&&cs>b)out+='<br><span class="bad">'+cat+' is now over budget by '+money(cs-b)+'.</span>';
+else if(b&&cs>=b*.8)out+='<br><span class="warn">'+cat+' has used '+(cs/b*100).toFixed(0)+'% of its budget.</span>';
+if(tb&&sum(tx)>tb)out+='<br><span class="bad">Total spending is over budget for '+label(mm)+'.</span>';
+say(out)}
+
+var chips=["Report","Last month","List","Budgets","Help"];
+var cd=document.getElementById("chips");
+chips.forEach(function(c){var b=document.createElement("button");b.type="button";b.textContent=c;
+b.onclick=function(){var v=c==="Last month"?"report last month":c.toLowerCase();say(esc(c),true);handle(v)};cd.appendChild(b)});
+var inp=document.getElementById("t");
+document.getElementById("f").onsubmit=function(e){e.preventDefault();var v=inp.value;if(!v.trim())return;inp.value="";say(esc(v),true);handle(v)};
+
+say("Hi, I’m your expense chatbot. Type something like <b>lunch 500</b> to log it, or <b>report</b> for this month. Type <b>help</b> to see everything I can do.");
+var pm=prevYm(ym(new Date()));
+if(S.seen!==pm&&monthTx(pm).length){say("Your report for last month is ready:");say(report(pm));S.seen=pm;save()}
+})();
+if("serviceWorker" in navigator){window.addEventListener("load",function(){try{navigator.serviceWorker.register("sw.js")}catch(e){}})}
+</script>
+</body>
+</html>
